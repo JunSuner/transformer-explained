@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>拆开 Transformer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@112,800&family=Noto+Sans+SC:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday learning: a patient teacher, precise, no decoration
+   IDEA a Swiss timetable / engineering manual: strict left edge, big key words hanging in a left column, thick rules
+   PICTURE the model reading "我 爱 吃 红 苹果": click a word, see its attention arcs and its next-word guess
+   COLOUR white ground, black ink, signal red for attention and anything the model "looks at"; night #0e0e0e
+   TYPE Archivo 800 wide for display + Noto Sans SC for Chinese text
+   LAYOUT hero: title across the top, arcs figure + prediction bars below; sections: key word left column, content right; phone stacks */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#111,#f1f1f1);--mut:light-dark(#5c5c5c,#a6a6a6);--line:light-dark(#e2e2e2,#2c2c2c);--pan:light-dark(#f3f3f3,#181818);--red:light-dark(#e4002b,#ff4f66);--rs:color-mix(in srgb,var(--red) 13%,var(--bg))}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.7 "Noto Sans SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Archivo,"Noto Sans SC",sans-serif;font-weight:800;font-stretch:112%;letter-spacing:-.02em;line-height:1.08;margin:0;text-wrap:balance}
+h1{font-size:clamp(34px,5.4vw,52px)}
+h2{font-size:clamp(28px,3.4vw,38px)}
+h3{font-size:19px;margin:28px 0 8px}
+p{margin:0 0 14px;max-width:68ch}
+a{color:inherit}
+code{font-family:ui-monospace,Consolas,"Cascadia Mono",monospace;font-size:.9em;background:var(--pan);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+.band{padding-block:clamp(28px,4vw,56px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.lede{font-size:18px;color:var(--mut);max-width:60ch;margin-top:14px}
+.hero{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:28px;margin-top:28px;border-top:5px solid var(--ink);padding-top:22px}
+.fig{position:relative;min-height:340px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.hint{font-size:14px;color:var(--mut);margin:8px 0 0}
+.panel{background:var(--pan);border-radius:10px;padding:18px 20px}
+.bars{display:grid;gap:8px;margin-top:10px}
+.bar{display:grid;grid-template-columns:4.5em minmax(0,1fr) 3.6em;align-items:center;gap:10px;font-size:15px}
+.bar .t{height:20px;background:var(--line);border-radius:3px;overflow:hidden}
+.bar .t i{display:block;height:100%;background:var(--ink);transition:width .35s}
+.bar.top .t i{background:var(--red)}
+.bar b{font-variant-numeric:tabular-nums;text-align:right;font-weight:700;white-space:nowrap}
+.nav{position:sticky;top:0;z-index:5;background:var(--bg);border-block:1px solid var(--line)}
+.nav .in{display:flex;gap:4px;overflow-x:auto;max-width:1240px;margin:0 auto;padding:8px max(5vw,16px)}
+.nav a{flex:none;text-decoration:none;padding:6px 12px;border-radius:6px;font-size:15px;white-space:nowrap}
+.nav a:hover,.nav a:focus-visible{background:var(--pan)}
+.sec{display:grid;grid-template-columns:minmax(0,210px) minmax(0,1fr);gap:clamp(20px,4vw,56px);border-top:5px solid var(--ink);padding-top:22px;max-width:1240px;margin:0 auto}
+.sec .k{color:var(--mut);font-size:15px;margin-top:10px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px;align-items:start}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 12px}
+button,.chip{font:inherit;font-size:16px;min-height:44px;padding:0 16px;border-radius:8px;border:1.5px solid var(--ink);background:var(--bg);color:var(--ink);cursor:pointer}
+button:hover{background:var(--pan)}
+button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+button[aria-pressed=true]{background:var(--red);border-color:var(--red);color:#fff}
+.tog{display:flex;flex-wrap:wrap;gap:18px;margin:4px 0 14px;font-size:15px}
+.tog label{display:flex;align-items:center;gap:8px;cursor:pointer;white-space:nowrap}
+.tog input{width:20px;height:20px;accent-color:var(--red)}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:middle}
+th{font-weight:700;color:var(--mut);font-size:14px}
+td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+tr.off td{color:var(--mut);opacity:.55}
+.wbar{display:flex;align-items:center;gap:8px}
+.wbar span{height:14px;background:var(--red);border-radius:2px;transition:width .3s}
+.wbar b{font-variant-numeric:tabular-nums;white-space:nowrap}
+.vec{font-family:ui-monospace,Consolas,monospace;font-size:14px;white-space:nowrap}
+.formula{font-family:ui-monospace,Consolas,monospace;background:var(--pan);border-left:4px solid var(--red);padding:12px 16px;margin:12px 0 18px;font-size:15px;overflow-x:auto;white-space:nowrap}
+.out{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:8px}
+.out div{background:var(--pan);border-radius:8px;padding:10px;font-size:14px}
+.out b{display:block;font-size:22px;font-variant-numeric:tabular-nums}
+.grid5{display:grid;grid-template-columns:3.2em repeat(5,minmax(0,1fr));gap:3px;font-size:14px;text-align:center;max-width:380px}
+.grid5 .c{aspect-ratio:1;display:grid;place-items:center;border-radius:4px;font-variant-numeric:tabular-nums}
+.grid5 .h{color:var(--mut);display:grid;place-items:center}
+input[type=range]{width:100%;accent-color:var(--red);height:32px}
+.readout{font-family:Archivo,sans-serif;font-weight:800;font-stretch:112%;font-size:clamp(26px,3vw,34px);font-variant-numeric:tabular-nums;line-height:1.1}
+.gen{font-size:22px;margin:12px 0;min-height:1.6em}
+.gen span{color:var(--red);font-weight:700}
+pre{background:var(--pan);border-radius:10px;padding:16px 18px;overflow-x:auto;font:14px/1.6 ui-monospace,Consolas,"Cascadia Mono",monospace;margin:0}
+.codehd{display:flex;justify-content:space-between;align-items:center;margin:18px 0 8px;gap:12px;flex-wrap:wrap}
+.q{border-top:1px solid var(--line);padding:16px 0}
+.q p{font-weight:700;margin-bottom:10px}
+.q .opts{display:grid;gap:8px}
+.q button{text-align:left;padding:10px 14px;border-width:1px;line-height:1.5}
+.q button.ok{background:var(--rs);border-color:var(--red);font-weight:700}
+.q button.no{opacity:.5;text-decoration:line-through}
+.q .ex{color:var(--mut);margin-top:10px;font-size:15px}
+ol.path{padding-left:1.3em;margin:0}
+ol.path li{margin-bottom:10px;max-width:68ch}
+figure{margin:0}
+figcaption{font-size:14px;color:var(--mut);margin-top:8px}
+.pipe{width:100%;max-width:400px;height:auto;display:block;color:var(--ink)}
+.pipe text{font-size:13px;fill:currentColor}
+.small{font-size:14px;color:var(--mut)}
+@media(max-width:900px){.hero{grid-template-columns:minmax(0,1fr)}.two{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:760px){.sec{grid-template-columns:minmax(0,1fr)}.sec .k{margin-top:4px}}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:8px;border-bottom:1px solid var(--line)}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:3px 0}.stack td::before{content:attr(data-l);color:var(--mut)}.out{grid-template-columns:repeat(2,minmax(0,1fr))}.nav{position:static}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+
+<header class="band"><div class="wrap">
+  <h1>拆开一个 Transformer，看它怎么读一句话</h1>
+  <p class="lede">大语言模型只做一件事：看着前面的字，猜下一个字。下面这个小模型正在读“我 爱 吃 红 苹果”。点任意一个词，看它在“注意”前面的哪些词，以及它猜下一个词是什么。</p>
+  <div class="hero">
+    <div>
+      <div class="fig" id="hfig"><svg id="hsvg" role="img" aria-label="注意力连线：被选中的词与它前面每个词的注意力权重"></svg></div>
+      <p class="hint">红线越粗，表示这个词从那个词身上“取”的信息越多。只能连向自己和前面的词，因为模型读到这里时还看不到后面。</p>
+    </div>
+    <div class="panel">
+      <h3 style="margin-top:0" id="ptitle">读到“苹果”，下一个词可能是</h3>
+      <div class="bars" id="pbars"></div>
+      <p class="hint">权重由下文第 3 节的公式算出；预测概率是示意数字。真实模型的数字都是训练出来的。</p>
+    </div>
+  </div>
+</div></header>
+
+<nav class="nav" aria-label="章节"><div class="in">
+  <a href="#overview">全局</a><a href="#embed">嵌入</a><a href="#attention">注意力</a><a href="#heads">多头</a><a href="#position">位置</a><a href="#block">每一层</a><a href="#output">输出</a><a href="#training">训练</a><a href="#code">对照代码</a><a href="#quiz">测验</a>
+</div></nav>
+
+<main>
+<section class="band" id="overview"><div class="sec">
+  <div><h2>全局</h2><p class="k">先看整条流水线，后面逐个拆。</p></div>
+  <div class="two">
+    <div>
+      <p>MiniMind、Qwen、Llama、GPT 用的都是“只有解码器”的 Transformer。一句话进来，依次经过：</p>
+      <p><b>分词</b>：把文字切成小块（token），每块换成一个编号。<br><b>嵌入</b>：每个编号查表，得到一个向量（MiniMind 里是 768 个数）。<br><b>N 层 Block</b>：每层先做<b style="color:var(--red)">注意力</b>（让每个词去前文里找相关信息），再做<b>前馈网络</b>（每个词自己消化一下）。MiniMind 叠了 8 层。<br><b>输出</b>：最后一个位置的向量，给词表里每个词打一个分，变成概率，挑出下一个词。</p>
+      <p>生成一段话，就是把猜出的词接到末尾，再跑一遍，循环往复。</p>
+      <p>整个结构里真正让词与词互相交流的只有注意力这一步，其他部件都是一个词一个词各算各的。所以第 3 节是重点。</p>
+    </div>
+    <figure>
+      <svg class="pipe" viewBox="0 0 380 640" role="img" aria-label="Transformer 解码器流水线：分词、嵌入、8 层注意力加前馈、输出概率">
+        <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+        <g fill="none" stroke="currentColor" stroke-width="1.5">
+          <line x1="210" y1="30" x2="210" y2="46" marker-end="url(#ar)"/>
+          <rect x="90" y="48" width="240" height="34" rx="6"/>
+          <line x1="210" y1="82" x2="210" y2="98" marker-end="url(#ar)"/>
+          <rect x="90" y="100" width="240" height="34" rx="6"/>
+          <line x1="210" y1="134" x2="210" y2="194" marker-end="url(#ar)"/>
+          <rect x="30" y="166" width="320" height="304" rx="10" stroke-dasharray="5 5" opacity=".55"/>
+          <rect x="90" y="196" width="240" height="30" rx="6"/>
+          <line x1="210" y1="226" x2="210" y2="242" marker-end="url(#ar)"/>
+          <rect x="90" y="244" width="240" height="34" rx="6" stroke="var(--red)" stroke-width="2.5" fill="var(--rs)"/>
+          <line x1="210" y1="278" x2="210" y2="294" marker-end="url(#ar)"/>
+          <circle cx="210" cy="306" r="10"/>
+          <path d="M210 182H58V306H198" marker-end="url(#ar)" opacity=".7"/>
+          <line x1="210" y1="316" x2="210" y2="332" marker-end="url(#ar)"/>
+          <rect x="90" y="334" width="240" height="30" rx="6"/>
+          <line x1="210" y1="364" x2="210" y2="380" marker-end="url(#ar)"/>
+          <rect x="90" y="382" width="240" height="34" rx="6"/>
+          <line x1="210" y1="416" x2="210" y2="430" marker-end="url(#ar)"/>
+          <circle cx="210" cy="442" r="10"/>
+          <path d="M210 324H58V442H198" marker-end="url(#ar)" opacity=".7"/>
+          <line x1="210" y1="452" x2="210" y2="492" marker-end="url(#ar)"/>
+          <rect x="90" y="494" width="240" height="30" rx="6"/>
+          <line x1="210" y1="524" x2="210" y2="540" marker-end="url(#ar)"/>
+          <rect x="90" y="542" width="240" height="34" rx="6"/>
+          <line x1="210" y1="576" x2="210" y2="592" marker-end="url(#ar)"/>
+          <rect x="90" y="594" width="240" height="34" rx="6" stroke-width="2.5"/>
+          <path d="M204 306h12M210 300v12M204 442h12M210 436v12"/>
+        </g>
+        <g text-anchor="middle">
+          <text x="210" y="22" font-weight="700">我 爱 吃 红 苹果</text>
+          <text x="210" y="70">分词 → 15, 233, 512, 871, 1406</text>
+          <text x="210" y="122">嵌入：每个编号查出一个向量</text>
+          <text x="342" y="186" text-anchor="end" font-weight="700">× 8 层</text>
+          <text x="210" y="216">RMSNorm 归一化</text>
+          <text x="210" y="266" font-weight="700">自注意力：去前文找信息</text>
+          <text x="210" y="354">RMSNorm 归一化</text>
+          <text x="210" y="404">前馈网络 FFN（SwiGLU）</text>
+          <text x="46" y="250" text-anchor="start" transform="rotate(-90 46 250)">残差</text>
+          <text x="210" y="514">RMSNorm 归一化</text>
+          <text x="210" y="564">lm_head：给 6400 个词各打一分</text>
+          <text x="210" y="616" font-weight="700">softmax → 下一个词的概率</text>
+        </g>
+      </svg>
+      <figcaption>MiniMind-3 的完整前向过程。左侧两条“残差”线把输入原样加回输出。</figcaption>
+    </figure>
+  </div>
+</div></section>
+
+<section class="band" id="embed"><div class="sec">
+  <div><h2>嵌入</h2><p class="k">文字怎么变成数字。</p></div>
+  <div>
+    <p>模型只会算数。第一步，分词器（tokenizer）把文字切成 token，每个 token 在词表里有一个编号。MiniMind 的词表有 6400 个 token，常见汉字和词各占一个，生僻的会被拆成字节。</p>
+    <p>第二步，嵌入层是一张 6400 行 × 768 列的表，编号是几就取第几行。这一行 768 个数就是这个词的“初始含义”，一开始是随机的，训练时慢慢调整，意思相近的词最后会落在相近的位置。</p>
+    <div class="scroll"><table class="stack" id="etab"><thead><tr><th>词</th><th>编号（示意）</th><th>嵌入向量 x（只画 4 维，真实是 768 维）</th></tr></thead><tbody></tbody></table></div>
+    <p class="hint">对应 MiniMind 代码：<code>self.embed_tokens = nn.Embedding(6400, 768)</code>。</p>
+  </div>
+</div></section>
+
+<section class="band" id="attention"><div class="sec">
+  <div><h2>注意力</h2><p class="k">核心。每个词去前文里找自己需要的信息。</p></div>
+  <div>
+    <p>每个词的向量 x 分别乘上三个矩阵，得到三个新向量：</p>
+    <p><b>q（query，查询）</b>：我在找什么样的信息。<br><b>k（key，键）</b>：我身上有什么，供别人匹配。<br><b>v（value，值）</b>：如果别人选中我，我交出去的内容。</p>
+    <p>像在图书馆查书：拿着自己的 q 去和每本书的标签 k 比对（点积），越匹配分越高；分数用 softmax 变成加起来为 1 的权重；最后按权重把各本书的内容 v 混在一起带走。</p>
+    <div class="formula">输出 = softmax( q · kᵀ ÷ √d ) · V&nbsp;&nbsp;&nbsp;&nbsp;d = 每个头的维度</div>
+    <p>下面的 q、k、v 是为了演示手工定的 4 维数字（可以把 4 个维度粗略理解为“像主语 / 像动作 / 像食物 / 红色”），计算是真的。选一个词当查询：</p>
+    <div class="chips" id="qchips"></div>
+    <div class="tog">
+      <label><input type="checkbox" id="tmask" checked> 因果遮罩（不许看后面）</label>
+      <label><input type="checkbox" id="tscale" checked> 除以 √d</label>
+    </div>
+    <p id="qline" class="vec"></p>
+    <div class="scroll"><table class="stack" id="atab"><thead><tr><th>被看的词</th><th>它的 k</th><th>q·k</th><th>÷√d</th><th>softmax 权重</th></tr></thead><tbody></tbody></table></div>
+    <h3>结果：按权重混合所有 v</h3>
+    <div class="out" id="aout"></div>
+    <p class="hint" id="anote"></p>
+    <h3>两个开关在做什么</h3>
+    <p><b>因果遮罩</b>：训练时整句话一起送进去，如果“红”能看到后面的“苹果”，猜下一个词就成了抄答案。所以把未来位置的分数设成负无穷，softmax 之后权重恰好是 0。关掉它试试，“红”的权重会被“苹果”分走。</p>
+    <p><b>除以 √d</b>：维度越高，点积的数值越大，softmax 会变得非常尖，几乎只选一个词，梯度也会变得很小、难以训练。除以 √d 把分数拉回正常范围。关掉它，权重会明显更集中。</p>
+  </div>
+</div></section>
+
+<section class="band" id="heads"><div class="sec">
+  <div><h2>多头</h2><p class="k">同时用几套 q、k、v，各看各的关系。</p></div>
+  <div>
+    <p>只有一套 q、k、v，一次只能学一种“找信息”的方式。多头注意力把向量切成几段，每段各有一套 q、k、v，分别算注意力，最后拼起来再乘一个矩阵（<code>o_proj</code>）。训练之后，不同的头往往会分工：有的找语法关系，有的只看前一个词，有的找同一件事物。</p>
+    <div class="two">
+      <figure><div class="grid5" id="h1"></div><figcaption>头 1：用上一节的 q、k，按语义找。行是查询词，列是被看的词。</figcaption></figure>
+      <figure><div class="grid5" id="h2"></div><figcaption>头 2：只盯着前一个词。真实模型里常能找到这样的头。</figcaption></figure>
+    </div>
+    <p style="margin-top:18px">MiniMind 有 8 个头，768 ÷ 8 = 96，每个头 96 维。它还用了 <b>GQA（分组查询注意力）</b>：q 有 8 个头，k 和 v 只有 4 个头，每两个 q 头共用一套 k、v。生成时要缓存所有历史词的 k、v（KV Cache），这样缓存直接少一半，效果几乎不受影响。代码里的 <code>repeat_kv</code> 就是把 4 套 k、v 复制成 8 套来用。</p>
+  </div>
+</div></section>
+
+<section class="band" id="position"><div class="sec">
+  <div><h2>位置</h2><p class="k">注意力本身分不清词序。</p></div>
+  <div>
+    <p>回头看注意力公式：它只算两两之间的点积，再加权求和。把“狗 咬 人”换成“人 咬 狗”，每个词拿到的那组分数完全一样，只是换了顺序。模型必须另外得到位置信息。</p>
+    <p>原始论文给每个位置加一个固定的正弦波向量。MiniMind（以及 Llama、Qwen）用的是 <b>RoPE 旋转位置编码</b>：把 q 和 k 每两维看成平面上的一个箭头，位置在第几个，就把箭头旋转几个固定角度。两个箭头的点积只取决于它们之间的夹角，所以结果只与<b>相对距离</b>有关。拖动看看：</p>
+    <div class="two">
+      <div class="fig" style="min-height:300px"><svg id="rsvg" role="img" aria-label="RoPE 演示：q 和 k 按位置旋转"></svg></div>
+      <div>
+        <label for="rm">q 所在位置 m = <b id="rmv">3</b></label>
+        <input type="range" id="rm" min="0" max="10" value="3">
+        <label for="rn">k 所在位置 n = <b id="rnv">1</b></label>
+        <input type="range" id="rn" min="0" max="10" value="1">
+        <div class="chips"><button id="rboth">两个都往后挪 1 位</button><button id="rreset">复位</button></div>
+        <div class="panel"><div class="small">相对距离 m − n</div><div class="readout" id="rdist">2</div><div class="small" style="margin-top:10px">旋转后的点积 q·k</div><div class="readout" id="rdot">0</div></div>
+        <p class="hint">按“两个都往后挪”：两个箭头一起转，夹角不变，点积不变。</p>
+      </div>
+    </div>
+    <p style="margin-top:14px">真实模型里每个头 96 维被分成 48 对，每对转速不同（由 <code>rope_theta = 1e6</code> 决定）：有的转得快，用来分辨近处；有的转得极慢，用来感知远处。MiniMind 推理时还能开启 YaRN，把这些转速按比例放慢，让模型读懂比训练时更长的文本。</p>
+  </div>
+</div></section>
+
+<section class="band" id="block"><div class="sec">
+  <div><h2>每一层</h2><p class="k">注意力之外的三个部件。</p></div>
+  <div>
+    <div class="formula">x = x + Attention( RMSNorm(x) )<br>x = x + FFN( RMSNorm(x) )</div>
+    <p>这两行就是 MiniMind 一层 Block 的全部，代码里 <code>MiniMindBlock.forward</code> 一字不差就是这样写的。</p>
+    <h3>前馈网络 FFN</h3>
+    <p>注意力负责“从别人那里收集信息”，FFN 负责“每个词自己消化”。它对每个位置独立做：先升维到 2432 维，经过非线性，再降回 768 维。一般认为模型记住的大量知识存在这里。MiniMind 用的是 SwiGLU 变体：</p>
+    <div class="formula">FFN(x) = down( SiLU(gate(x)) × up(x) )</div>
+    <p>gate 分支像一个阀门，决定 up 分支里每一维放行多少。MoE 版本就是准备 4 个这样的 FFN（“专家”），每个词由一个小路由器挑 1 个来用。</p>
+    <h3>残差连接</h3>
+    <p>每一步都是“x 加上一点修改”，而不是“x 换成新的东西”。好处是信息和梯度都有一条直通的路，叠几十上百层也能训练得动。可以把 x 想成一条贯穿所有层的传送带，每层只往上面添加内容。</p>
+    <h3>RMSNorm 归一化</h3>
+    <p>把向量除以它自己的均方根，让数值大小保持稳定，再乘一组可学习的缩放系数。放在注意力和 FFN 之前（Pre-Norm），比原论文放在之后更容易训练。比 LayerNorm 少减一次均值，更省计算。</p>
+  </div>
+</div></section>
+
+<section class="band" id="output"><div class="sec">
+  <div><h2>输出</h2><p class="k">从向量到下一个词。</p></div>
+  <div class="two">
+    <div>
+      <p>8 层之后，取最后一个位置的向量，做一次归一化，乘上 <code>lm_head</code>（768 × 6400 的矩阵），得到 6400 个分数，叫 logits。softmax 把它们变成概率。</p>
+      <p><b>温度</b>：softmax 之前先把分数除以温度 T。T 小，高分的词更占优，回答更稳；T 大，概率更平均，回答更有变化。MiniMind 默认 0.85。</p>
+      <p>MiniMind 的 lm_head 和嵌入层共用同一张表（<code>tie_word_embeddings</code>）：读进来时用它查向量，输出时用它给每个词打分，参数少了 490 万个。</p>
+    </div>
+    <div class="panel">
+      <h3 style="margin-top:0">“我 爱 吃 红 ___”</h3>
+      <label for="temp">温度 T = <b id="tv">1.00</b></label>
+      <input type="range" id="temp" min="0.1" max="2" step="0.05" value="1">
+      <div class="bars" id="obars"></div>
+      <div class="gen" id="gen">我爱吃红</div>
+      <div class="chips"><button id="samp">按概率抽一个</button><button id="sreset">清空</button></div>
+      <p class="hint" id="ghist">还没抽。</p>
+    </div>
+  </div>
+</div></section>
+
+<section class="band" id="training"><div class="sec">
+  <div><h2>训练</h2><p class="k">一句话里藏着好几道题。</p></div>
+  <div class="two">
+    <div>
+      <p>训练数据就是大量普通文本。把一句话错开一位，每个位置的答案就是它的下一个词：</p>
+      <div class="scroll"><table><tbody>
+        <tr><th>输入</th><td>我</td><td>爱</td><td>吃</td><td>红</td></tr>
+        <tr><th>答案</th><td>爱</td><td>吃</td><td>红</td><td><b style="color:var(--red)">苹果</b></td></tr>
+      </tbody></table></div>
+      <p style="margin-top:14px">因为有因果遮罩，4 个位置可以一次并行算完，互不偷看。这就是 MiniMind 代码里的 <code>logits[..., :-1]</code> 对 <code>labels[..., 1:]</code>。</p>
+      <p>每道题的损失是<b>交叉熵</b>：−ln（模型给正确答案的概率）。给对的答案概率越高，损失越小。反向传播会算出每个参数该往哪边调，优化器（AdamW）把所有参数微微挪一步。重复几十万次，嵌入、q/k/v 矩阵、FFN 里的数字就都“学会”了。</p>
+      <p>预训练之后还有 SFT（用对话数据教它按格式回答）、DPO / GRPO（按偏好或奖励继续调）。这些只改训练数据和损失的算法，模型结构不变。</p>
+    </div>
+    <div class="panel">
+      <label for="pp">模型给“苹果”的概率 p = <b id="ppv">46%</b></label>
+      <input type="range" id="pp" min="1" max="99" value="46">
+      <div class="readout" id="lossv">损失 0.78</div>
+      <div class="fig" style="min-height:220px;margin-top:10px"><svg id="lsvg" role="img" aria-label="交叉熵损失随正确答案概率变化的曲线"></svg></div>
+      <p class="hint">刚初始化时，6400 个词平均分配，p ≈ 1/6400，损失约 8.8。预训练的 loss 曲线通常从 8 到 9 左右开始往下走。</p>
+    </div>
+  </div>
+</div></section>
+
+<section class="band" id="code"><div class="sec">
+  <div><h2>对照代码</h2><p class="k">每个概念在 MiniMind 里的位置。</p></div>
+  <div>
+    <p>打开 <code>model/model_minimind.py</code>，按下面顺序读：</p>
+    <div class="scroll"><table class="stack"><thead><tr><th>概念</th><th>代码</th><th>行号</th></tr></thead><tbody>
+      <tr><td>超参数（768 维、8 层、8 头、4 个 kv 头）</td><td><code>MiniMindConfig</code></td><td class="n">10</td></tr>
+      <tr><td>RMSNorm</td><td><code>RMSNorm</code></td><td class="n">50</td></tr>
+      <tr><td>RoPE：预先算好每个位置的旋转角</td><td><code>precompute_freqs_cis</code></td><td class="n">62</td></tr>
+      <tr><td>RoPE：把 q、k 转起来</td><td><code>apply_rotary_pos_emb</code></td><td class="n">80</td></tr>
+      <tr><td>GQA：4 套 k、v 复制成 8 套</td><td><code>repeat_kv</code></td><td class="n">86</td></tr>
+      <tr><td>注意力（q/k/v、遮罩、softmax、KV Cache）</td><td><code>Attention</code></td><td class="n">91</td></tr>
+      <tr><td>前馈 SwiGLU</td><td><code>FeedForward</code></td><td class="n">136</td></tr>
+      <tr><td>MoE 专家路由</td><td><code>MOEFeedForward</code></td><td class="n">148</td></tr>
+      <tr><td>一层：残差 + 归一化</td><td><code>MiniMindBlock</code></td><td class="n">183</td></tr>
+      <tr><td>嵌入 + 叠 8 层</td><td><code>MiniMindModel</code></td><td class="n">201</td></tr>
+      <tr><td>lm_head、错位算损失</td><td><code>MiniMindForCausalLM</code></td><td class="n">239</td></tr>
+    </tbody></table></div>
+    <p class="hint">行号对应 2026 年 12 月初的仓库版本，之后可能有出入。Attention 第 128–131 行是不用加速算子的手写版本，最值得逐行看。</p>
+    <div class="codehd"><h3 style="margin:0">自己写一个：100 行的迷你 GPT</h3><button id="copy">复制代码</button></div>
+    <p>结构和 MiniMind 相同（RMSNorm、SwiGLU、Pre-Norm、权重共享），为了好读，位置编码换成了最简单的可学习位置向量，也没有 GQA 和 KV Cache。随便找一个中文 txt 存成 <code>input.txt</code>，按字训练，CPU 上几分钟就能看到 loss 下降，并生成像模像样的句子。</p>
+<pre id="src">import math, torch, torch.nn as nn, torch.nn.functional as F
+
+class RMSNorm(nn.Module):
+    def __init__(self, d, eps=1e-6):
+        super().__init__()
+        self.eps, self.w = eps, nn.Parameter(torch.ones(d))
+    def forward(self, x):
+        return self.w * x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + self.eps)
+
+class Attention(nn.Module):
+    def __init__(self, d, n_heads):
+        super().__init__()
+        self.h, self.dh = n_heads, d // n_heads
+        self.qkv = nn.Linear(d, 3 * d, bias=False)   # 一次算出 q、k、v
+        self.o = nn.Linear(d, d, bias=False)          # 多头拼接后的输出投影
+    def forward(self, x):
+        B, T, D = x.shape
+        q, k, v = self.qkv(x).split(D, dim=-1)
+        q, k, v = [t.view(B, T, self.h, self.dh).transpose(1, 2) for t in (q, k, v)]  # (B, 头, T, dh)
+        att = q @ k.transpose(-2, -1) / math.sqrt(self.dh)                            # (B, 头, T, T)
+        mask = torch.triu(torch.ones(T, T, dtype=torch.bool, device=x.device), 1)     # 未来位置
+        att = att.masked_fill(mask, float('-inf')).softmax(dim=-1)
+        y = (att @ v).transpose(1, 2).reshape(B, T, D)
+        return self.o(y)
+
+class FeedForward(nn.Module):                         # SwiGLU
+    def __init__(self, d, hidden):
+        super().__init__()
+        self.gate = nn.Linear(d, hidden, bias=False)
+        self.up = nn.Linear(d, hidden, bias=False)
+        self.down = nn.Linear(hidden, d, bias=False)
+    def forward(self, x):
+        return self.down(F.silu(self.gate(x)) * self.up(x))
+
+class Block(nn.Module):
+    def __init__(self, d, n_heads):
+        super().__init__()
+        self.n1, self.attn = RMSNorm(d), Attention(d, n_heads)
+        self.n2, self.ffn = RMSNorm(d), FeedForward(d, 4 * d)
+    def forward(self, x):
+        x = x + self.attn(self.n1(x))                 # 残差 + 注意力
+        return x + self.ffn(self.n2(x))               # 残差 + 前馈
+
+class TinyGPT(nn.Module):
+    def __init__(self, vocab, d=128, n_layers=4, n_heads=4, max_len=256):
+        super().__init__()
+        self.max_len = max_len
+        self.tok = nn.Embedding(vocab, d)
+        self.pos = nn.Embedding(max_len, d)           # 简化：可学习位置向量（MiniMind 用 RoPE）
+        self.blocks = nn.ModuleList(Block(d, n_heads) for _ in range(n_layers))
+        self.norm = RMSNorm(d)
+        self.head = nn.Linear(d, vocab, bias=False)
+        self.head.weight = self.tok.weight            # 输入输出共用一张表
+    def forward(self, idx, targets=None):
+        T = idx.shape[1]
+        x = self.tok(idx) + self.pos(torch.arange(T, device=idx.device))
+        for b in self.blocks:
+            x = b(x)
+        logits = self.head(self.norm(x))
+        loss = None
+        if targets is not None:
+            loss = F.cross_entropy(logits.view(-1, logits.size(-1)), targets.view(-1))
+        return logits, loss
+
+@torch.no_grad()
+def generate(model, idx, n, temperature=0.85):
+    for _ in range(n):
+        logits, _ = model(idx[:, -model.max_len:])
+        p = F.softmax(logits[:, -1] / temperature, dim=-1)
+        idx = torch.cat([idx, torch.multinomial(p, 1)], dim=1)
+    return idx
+
+# ---- 训练：按字切分，每次取 32 段长 64 的文本，答案是错开一位的同一段 ----
+text = open('input.txt', encoding='utf-8').read()
+chars = sorted(set(text))
+stoi = {c: i for i, c in enumerate(chars)}
+itos = {i: c for c, i in stoi.items()}
+data = torch.tensor([stoi[c] for c in text])
+
+model = TinyGPT(len(chars))
+opt = torch.optim.AdamW(model.parameters(), lr=1e-3)
+for step in range(2001):
+    ix = torch.randint(len(data) - 65, (32,))
+    x = torch.stack([data[i:i + 64] for i in ix])
+    y = torch.stack([data[i + 1:i + 65] for i in ix])
+    _, loss = model(x, y)
+    opt.zero_grad(); loss.backward(); opt.step()
+    if step % 200 == 0:
+        print(step, round(loss.item(), 3))
+
+out = generate(model, data[:1].view(1, 1), 200)
+print(''.join(itos[i] for i in out[0].tolist()))</pre>
+  </div>
+</div></section>
+
+<section class="band" id="quiz"><div class="sec">
+  <div><h2>测验</h2><p class="k">点选答案，看看哪里还模糊。</p></div>
+  <div>
+    <div id="qz"></div>
+    <h3>接下来</h3>
+    <ol class="path">
+      <li>把上面的迷你 GPT 跑起来，改改层数、头数、温度，看 loss 和生成结果怎么变。</li>
+      <li>拿它和 MiniMind 的 <code>Attention</code> 逐行对照，找出多出来的三样东西：RoPE、GQA、KV Cache。</li>
+      <li>在 MiniMind 里用小配置（比如 <code>hidden_size=256</code>、4 层、少量数据）跑一遍 <code>train_pretrain.py</code> 和 <code>train_full_sft.py</code>。</li>
+      <li>哪里没懂，回到聊天里问，可以就某一行代码或某个公式继续展开。</li>
+    </ol>
+  </div>
+</div></section>
+</main>
+
+<script>
+{
+const T=['我','爱','吃','红','苹果'];
+const ID=[15,233,512,871,1406];
+const X=[[.9,.1,-.3,.2],[-.2,.8,.1,-.4],[.1,.7,.6,-.1],[-.3,-.1,.2,.9],[.2,-.2,.9,.3]];
+const Q=[[1,0,0,0],[2,0,0,0],[1.5,1,0,0],[0,0,2,1],[0,1.5,0,1.5]];
+const K=[[2,0,0,0],[0,1.5,0,0],[0,2,1,0],[0,0,.5,2],[0,0,2,.5]];
+const V=[[1,0,0,0],[0,1,0,0],[0,1,.5,0],[0,0,0,1],[0,0,1,.2]];
+const DIM=['像主语','像动作','像食物','红色'];
+const NEXT=[
+  [['爱',.38],['想',.22],['是',.18],['今天',.12],['吃',.10]],
+  [['吃',.31],['你',.27],['看',.18],['中国',.14],['睡觉',.10]],
+  [['苹果',.24],['火锅',.22],['饭',.2],['红',.18],['辣',.16]],
+  [['苹果',.46],['烧肉',.27],['薯',.12],['枣',.1],['色',.05]],
+  [['。',.52],['，',.2],['和',.14],['了',.08],['吗',.06]]
+];
+const $=id=>document.getElementById(id);
+const f2=x=>(Math.round(x*100)/100).toString();
+const vec=a=>'['+a.map(f2).join(', ')+']';
+const pct=x=>Math.round(x*100)+'%';
+const dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0);
+const softmax=a=>{const m=Math.max(...a.filter(Number.isFinite));const e=a.map(x=>Number.isFinite(x)?Math.exp(x-m):0);const s=e.reduce((p,c)=>p+c,0);return e.map(x=>x/s)};
+const attn=(i,causal=true,scale=true)=>{
+  const raw=K.map(k=>dot(Q[i],k));
+  const sc=raw.map(r=>scale?r/2:r);
+  const w=softmax(sc.map((s,j)=>causal&&j>i?-Infinity:s));
+  const out=[0,1,2,3].map(d=>w.reduce((s,wj,j)=>s+wj*V[j][d],0));
+  return {raw,sc,w,out};
+};
+const head2=i=>softmax(T.map((_,j)=>j>i?-Infinity:(j===i-1?2.5:0)));
+const bars=(el,list)=>{const mx=Math.max(...list.map(x=>x[1]));el.innerHTML=list.map(([w,p])=>`<div class="bar${p===mx?' top':''}"><span>${w}</span><div class="t"><i style="width:${p/mx*100}%"></i></div><b>${pct(p)}</b></div>`).join('')};
+
+/* hero */
+let sel=4;
+const hs=$('hsvg');
+const drawHero=()=>{
+  const W=hs.clientWidth,H=hs.clientHeight,n=T.length,pad=12,cw=(W-2*pad)/n,ty=H-44,cx=j=>pad+cw*(j+.5);
+  const {w}=attn(sel);let s='';
+  for(let j=0;j<=sel;j++){
+    const wt=w[j],x1=cx(sel),x2=cx(j),d=sel-j,sw=(1.5+wt*14).toFixed(1),op=(.3+.7*wt).toFixed(2);
+    if(d===0){
+      s+=`<path d="M${x1-12} ${ty-22}C${x1-40} ${ty-96},${x1+40} ${ty-96},${x1+12} ${ty-22}" fill="none" stroke="var(--red)" stroke-width="${sw}" stroke-opacity="${op}" stroke-linecap="round"/>`;
+      s+=`<text x="${x1}" y="${ty-86}" text-anchor="middle" font-weight="700">${pct(wt)}</text>`;
+    }else{
+      const h=40+d*(ty-22-40-34)/4,mx=(x1+x2)/2;
+      s+=`<path d="M${x1} ${ty-22}Q${mx} ${ty-22-2*h} ${x2} ${ty-22}" fill="none" stroke="var(--red)" stroke-width="${sw}" stroke-opacity="${op}" stroke-linecap="round"/>`;
+      s+=`<text x="${mx}" y="${ty-22-h-8}" text-anchor="middle" font-weight="700">${pct(wt)}</text>`;
+    }
+  }
+  T.forEach((t,j)=>{
+    const on=j===sel,later=j>sel,bw=Math.min(cw-10,110);
+    s+=`<g data-i="${j}" role="button" tabindex="0" aria-label="选择 ${t}" style="cursor:pointer" opacity="${later?.4:1}"><rect x="${cx(j)-bw/2}" y="${ty-20}" width="${bw}" height="40" rx="8" fill="${on?'var(--red)':'var(--pan)'}" stroke="${on?'var(--red)':'var(--ink)'}" stroke-width="1.5"/><text x="${cx(j)}" y="${ty+7}" text-anchor="middle" font-size="${W<480?17:20}" font-weight="700" stroke="none" fill="${on?'#fff':'var(--ink)'}">${t}</text></g>`;
+    s+=`<text x="${cx(j)}" y="${ty+38}" text-anchor="middle" font-size="13" fill="var(--mut)">位置 ${j}</text>`;
+  });
+  hs.innerHTML=`<g font-size="14" fill="var(--ink)" style="paint-order:stroke;stroke:var(--bg);stroke-width:4px;stroke-linejoin:round">${s}</g>`;
+  $('ptitle').textContent=`读到“${T[sel]}”，下一个词可能是`;
+  bars($('pbars'),NEXT[sel]);
+};
+const pick=e=>{const g=e.target.closest('[data-i]');if(g){sel=+g.dataset.i;drawHero();const f=hs.querySelector(`[data-i="${sel}"]`);if(e.type==='keydown'&&f)f.focus()}};
+hs.addEventListener('click',pick);
+hs.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();pick(e)}});
+const heroRO=new ResizeObserver(drawHero);heroRO.observe(hs);
+
+/* embedding table */
+$('etab').tBodies[0].innerHTML=T.map((t,i)=>`<tr><td><b>${t}</b></td><td class="n" style="text-align:left">${ID[i]}</td><td class="vec">${vec(X[i])}</td></tr>`).join('');
+
+/* attention lab */
+let qi=4;
+$('qchips').innerHTML=T.map((t,i)=>`<button data-q="${i}" aria-pressed="${i===qi}">${t}</button>`).join('');
+const drawLab=()=>{
+  const causal=$('tmask').checked,scale=$('tscale').checked,{raw,sc,w,out}=attn(qi,causal,scale);
+  $('qline').innerHTML=`查询词“${T[qi]}”的 q = ${vec(Q[qi])}`;
+  $('atab').tBodies[0].innerHTML=T.map((t,j)=>{
+    const off=causal&&j>qi;
+    return `<tr class="${off?'off':''}"><td><b>${t}</b></td><td class="vec">${vec(K[j])}</td><td class="n">${f2(raw[j])}</td><td class="n">${off?'−∞':f2(sc[j])}</td><td><div class="wbar"><span style="width:${Math.max(w[j]*140,1)}px"></span><b>${off?'0%（遮住）':pct(w[j])}</b></div></td></tr>`;
+  }).join('');
+  $('aout').innerHTML=out.map((v,d)=>`<div>${DIM[d]}<b>${f2(v)}</b></div>`).join('');
+  const top=w.indexOf(Math.max(...w));
+  $('anote').textContent=`“${T[qi]}”这一位置的新向量 = ${w.map((x,j)=>x>0.005?pct(x)+'×v('+T[j]+')':'').filter(Boolean).join(' + ')}。权重最大的是“${T[top]}”。这个新向量会送进下一步。`;
+  document.querySelectorAll('#qchips button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.q===qi));
+};
+$('qchips').addEventListener('click',e=>{const b=e.target.closest('button');if(b){qi=+b.dataset.q;drawLab()}});
+$('tmask').addEventListener('change',drawLab);$('tscale').addEventListener('change',drawLab);
+drawLab();
+
+/* heads */
+const grid=(el,fn)=>{
+  let s='<div></div>'+T.map(t=>`<div class="h">${t}</div>`).join('');
+  T.forEach((t,i)=>{const w=fn(i);s+=`<div class="h">${t}</div>`+w.map((x,j)=>j>i?'<div class="c" style="background:var(--pan)"></div>':`<div class="c" style="background:color-mix(in srgb,var(--red) ${Math.round(x*100)}%,var(--pan));color:${x>.45?'#fff':'var(--ink)'}">${pct(x)}</div>`).join('')});
+  el.innerHTML=s;
+};
+grid($('h1'),i=>attn(i).w);grid($('h2'),head2);
+
+/* RoPE */
+const rs=$('rsvg'),TH=25*Math.PI/180,AQ=20*Math.PI/180,AK=0,LQ=1,LK=.85;
+const drawRope=()=>{
+  const m=+$('rm').value,n=+$('rn').value,W=rs.clientWidth,H=rs.clientHeight,cx=W/2,cy=H/2,R=Math.min(W,H)/2-34;
+  const aq=AQ+m*TH,ak=AK+n*TH,dotv=LQ*LK*Math.cos(aq-ak);
+  $('rmv').textContent=m;$('rnv').textContent=n;$('rdist').textContent=m-n;$('rdot').textContent=dotv.toFixed(2);
+  const tip=(a,l)=>[cx+Math.cos(a)*R*l,cy-Math.sin(a)*R*l];
+  const [qx,qy]=tip(aq,LQ),[kx,ky]=tip(ak,LK),[qlx,qly]=tip(aq,LQ+.17),[klx,kly]=tip(ak,LK+.2);
+  rs.innerHTML=`<defs><marker id="rhk" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--ink)"/></marker><marker id="rhq" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--red)"/></marker></defs>
+  <circle cx="${cx}" cy="${cy}" r="${R}" fill="none" stroke="var(--line)" stroke-width="1.5"/>
+  <line x1="${cx-R-8}" y1="${cy}" x2="${cx+R+8}" y2="${cy}" stroke="var(--line)"/><line x1="${cx}" y1="${cy-R-8}" x2="${cx}" y2="${cy+R+8}" stroke="var(--line)"/>
+  <line x1="${cx}" y1="${cy}" x2="${kx}" y2="${ky}" stroke="var(--ink)" stroke-width="3" marker-end="url(#rhk)"/>
+  <line x1="${cx}" y1="${cy}" x2="${qx}" y2="${qy}" stroke="var(--red)" stroke-width="3.5" marker-end="url(#rhq)"/>
+  <g font-size="15" font-weight="700" text-anchor="middle" dominant-baseline="middle" style="paint-order:stroke;stroke:var(--bg);stroke-width:4px">
+  <text x="${klx}" y="${kly}" fill="var(--ink)">k</text><text x="${qlx}" y="${qly}" fill="var(--red)">q</text></g>`;
+};
+const ropeRO=new ResizeObserver(drawRope);ropeRO.observe(rs);
+$('rm').addEventListener('input',drawRope);$('rn').addEventListener('input',drawRope);
+$('rboth').addEventListener('click',()=>{const m=$('rm'),n=$('rn');let a=+m.value,b=+n.value;if(a<10&&b<10){a++;b++}else{const lo=Math.min(a,b);a-=lo;b-=lo}m.value=a;n.value=b;drawRope()});
+$('rreset').addEventListener('click',()=>{$('rm').value=3;$('rn').value=1;drawRope()});
+
+/* output + temperature */
+const base=NEXT[3];
+let probs=base.map(x=>x[1]);
+const drawOut=()=>{const t=+$('temp').value;$('tv').textContent=t.toFixed(2);probs=softmax(base.map(([,p])=>Math.log(p)/t));bars($('obars'),base.map(([w],i)=>[w,probs[i]]))};
+$('temp').addEventListener('input',drawOut);drawOut();
+const hist=[];
+const drawGen=()=>{const g=$('gen');g.textContent='我爱吃红';if(hist.length){const sp=document.createElement('span');sp.textContent=hist[hist.length-1];g.append(sp)}$('ghist').textContent=hist.length?`抽了 ${hist.length} 次：${hist.slice(-12).join('、')}`:'还没抽。'};
+$('samp').addEventListener('click',()=>{let r=Math.random(),i=0;while(i<probs.length-1&&(r-=probs[i])>0)i++;hist.push(base[i][0]);drawGen()});
+$('sreset').addEventListener('click',()=>{hist.length=0;drawGen()});
+
+/* loss */
+const ls=$('lsvg');
+const drawLoss=()=>{
+  const p=+$('pp').value/100,L=-Math.log(p),W=ls.clientWidth,H=ls.clientHeight,ml=34,mb=26,mt=10,mr=12,ymax=4.7;
+  $('ppv').textContent=pct(p);$('lossv').textContent='损失 '+L.toFixed(2);
+  const X=v=>ml+(v)*(W-ml-mr),Y=v=>mt+(1-v/ymax)*(H-mt-mb);
+  let d='';for(let k=1;k<=100;k++){const v=k/100;d+=(k===1?'M':'L')+X(v).toFixed(1)+' '+Y(-Math.log(v)).toFixed(1)}
+  ls.innerHTML=`<g font-size="13" fill="var(--mut)">
+  <line x1="${ml}" y1="${H-mb}" x2="${W-mr}" y2="${H-mb}" stroke="var(--line)"/><line x1="${ml}" y1="${mt}" x2="${ml}" y2="${H-mb}" stroke="var(--line)"/>
+  ${[0,2,4].map(v=>`<text x="${ml-8}" y="${Y(v)+4}" text-anchor="end">${v}</text>`).join('')}
+  ${[0,.5,1].map(v=>`<text x="${X(v)}" y="${H-6}" text-anchor="${v===1?'end':'middle'}">${v*100}%</text>`).join('')}</g>
+  <path d="${d}" fill="none" stroke="var(--ink)" stroke-width="2"/>
+  <line x1="${X(p)}" y1="${Y(L)}" x2="${X(p)}" y2="${H-mb}" stroke="var(--red)" stroke-dasharray="3 3"/>
+  <circle cx="${X(p)}" cy="${Y(L)}" r="6" fill="var(--red)"/>`;
+};
+const lossRO=new ResizeObserver(drawLoss);lossRO.observe(ls);
+$('pp').addEventListener('input',drawLoss);
+
+/* copy */
+$('copy').addEventListener('click',async()=>{const b=$('copy');try{await navigator.clipboard.writeText($('src').textContent);b.textContent='已复制'}catch(e){b.textContent='复制失败，请手动选中'}setTimeout(()=>b.textContent='复制代码',1800)});
+
+/* quiz */
+const QZ=[
+  ['注意力里，softmax 之前为什么要除以 √d？',['让计算更快','防止点积太大，softmax 过尖、梯度变小','把分数变成概率'],1,'维度 d 越大，点积的方差越大。除以 √d 让分数回到合适的范围。变成概率是 softmax 自己的工作。'],
+  ['把位置编码整个拿掉，模型会出什么问题？',['参数太少，学不会','分不清“狗咬人”和“人咬狗”的语序','无法做因果遮罩'],1,'注意力只看两两点积，对顺序不敏感。因果遮罩是另一回事，它靠一个三角矩阵实现，跟位置编码无关。'],
+  ['因果遮罩的作用是？',['让训练时每个位置不能偷看后面的答案','让模型只看最近几个词','减少显存占用'],0,'有了它，一句话里每个位置的“猜下一个词”可以同时训练而不作弊。'],
+  ['训练时，“我 爱 吃 红 苹果”这 5 个 token 一次能提供几道“猜下一个词”的题？',['1 道','4 道','5 道'],1,'输入前 4 个，答案是后 4 个，错开一位。最后一个词后面没有答案。'],
+  ['MiniMind 有 8 个 q 头、4 个 kv 头，这意味着？',['只有一半的头在工作','每两个 q 头共用一套 k、v，KV 缓存省一半','k、v 的维度是 q 的两倍'],1,'这就是 GQA。8 个头都在算注意力，只是 k、v 被共享。'],
+  ['残差连接 x = x + f(x) 主要解决什么？',['让很深的网络依然好训练','让模型输出更有创意','代替归一化'],0,'信息和梯度有一条直通路径，层数加深也不会断。']
+];
+$('qz').innerHTML=QZ.map(([q,o],i)=>`<div class="q" data-n="${i}"><p>${i+1}. ${q}</p><div class="opts">${o.map((t,j)=>`<button data-j="${j}">${t}</button>`).join('')}</div><div class="ex" hidden></div></div>`).join('');
+$('qz').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  const box=b.closest('.q'),n=+box.dataset.n,[, ,ans,ex]=QZ[n],j=+b.dataset.j;
+  box.querySelectorAll('button').forEach(x=>{const k=+x.dataset.j;x.classList.toggle('ok',k===ans);x.classList.toggle('no',k===j&&j!==ans)});
+  const exEl=box.querySelector('.ex');exEl.hidden=false;exEl.textContent=(j===ans?'答对了。':'不对，正确答案已标出。')+ex;
+});
+}
+</script>
+</body>
+</html>
